@@ -3,8 +3,8 @@
 * Donate link: https://shift8web.ca
 * Tags: gravity forms, sap, business one, integration, crm
 * Requires at least: 5.0
-* Tested up to: 6.8
-* Stable tag: 1.6.1
+* Tested up to: 7.2
+* Stable tag: 1.6.2
 * Requires PHP: 7.4
 * License: GPLv3
 * License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -135,6 +135,9 @@ When a Business Partner match is found (or a new one is created), the plugin aut
 4. Debug logging interface
 
 == Changelog ==
+
+= 1.6.2 =
+* **UPDATED**: Tested up to WordPress 7.2
 
 = 1.6.1 =
 * **NEW**: SAP B1 Processed notification event for emails that need SAP response data after quotation creation
