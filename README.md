@@ -359,11 +359,17 @@ Cross-references GF entry meta against live SAP B1 data to confirm records were 
 
 ## Changelog
 
+### 1.6.3
+* **FIXED**: Gravity Forms notifications containing SAP merge tags are deferred until SAP processing completes, so quotation data is available when the email is rendered
+* **FIXED**: Deferred notifications still send when Business Partner processing succeeds but Sales Quotation creation fails; the quotation merge tag remains blank
+* **FIXED**: Post-SAP delivery metadata is recorded only when Gravity Forms returns notification IDs for dispatch
+* **TESTS**: Added notification deferral, custom-event isolation, quotation-failure, and duplicate-dispatch regression coverage
+
 ### 1.6.2
 * **UPDATED**: Tested up to WordPress 7.2
 
 ### 1.6.1
-* **NEW**: SAP B1 Processed notification event for emails that need SAP response data after quotation creation
+* **NEW**: SAP B1 Processed notification event for emails that explicitly need post-SAP processing
 * **NEW**: SAP merge tags for notifications, including `{sap_quotation_number}` for the Sales Quotation DocNum
 * **IMPROVED**: Post-SAP notifications are sent only after SAP metadata is saved and are protected against duplicate sends
 

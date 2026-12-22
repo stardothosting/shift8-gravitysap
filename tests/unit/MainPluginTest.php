@@ -134,6 +134,163 @@ class MainPluginTest extends TestCase {
     }
 
     /**
+     * Test SAP merge-tag notifications wait for SAP processing
+     */
+    public function test_sap_merge_tag_notification_is_deferred_until_processing_completes() {
+        $processing_complete = '0';
+        Functions\when('gform_get_meta')->alias(function() use (&$processing_complete) {
+            return $processing_complete;
+        });
+
+        $form = array(
+            'id' => 8,
+            'sap_integration_settings' => array('enabled' => '1'),
+        );
+        $notification = array(
+            'event' => 'form_submission',
+            'message' => 'SAP quotation: {sap_quotation_number}',
+        );
+
+        $this->assertTrue(
+            $this->plugin->defer_sap_merge_tag_notifications(false, $notification, $form, array('id' => 93)),
+            'SAP-dependent notifications should not send before SAP processing finishes'
+        );
+
+        $processing_complete = '1';
+
+        $this->assertFalse(
+            $this->plugin->defer_sap_merge_tag_notifications(false, $notification, $form, array('id' => 93)),
+            'SAP-dependent notifications should be allowed after SAP processing finishes'
+        );
+    }
+
+    /**
+     * Test unrelated notifications keep the standard Gravity Forms timing
+     */
+    public function test_notification_without_sap_merge_tag_is_not_deferred() {
+        Functions\when('gform_get_meta')->justReturn('0');
+
+        $form = array(
+            'id' => 8,
+            'sap_integration_settings' => array('enabled' => '1'),
+        );
+        $notification = array(
+            'event' => 'form_submission',
+            'message' => '{all_fields}',
+        );
+
+        $this->assertFalse(
+            $this->plugin->defer_sap_merge_tag_notifications(false, $notification, $form, array('id' => 93)),
+            'Notifications without SAP merge tags should retain normal Gravity Forms behavior'
+        );
+    }
+
+    /**
+     * Test historical entries can still be resent after SAP already reached a final status
+     */
+    public function test_historical_entry_with_final_sap_status_is_not_deferred() {
+        $meta = array(
+            'sap_b1_processing_complete' => '',
+            'sap_b1_status' => 'success',
+        );
+        Functions\when('gform_get_meta')->alias(function($entry_id, $key) use ($meta) {
+            return isset($meta[$key]) ? $meta[$key] : '';
+        });
+
+        $form = array(
+            'id' => 8,
+            'sap_integration_settings' => array('enabled' => '1'),
+        );
+        $notification = array(
+            'event' => 'form_submission',
+            'message' => 'Quotation {sap_quotation_number}',
+        );
+
+        $this->assertFalse(
+            $this->plugin->defer_sap_merge_tag_notifications(false, $notification, $form, array('id' => 86)),
+            'A historical entry with completed SAP processing should remain manually resendable'
+        );
+    }
+
+    /**
+     * Test only standard notifications requiring SAP data are selected for deferred delivery
+     */
+    public function test_get_deferred_sap_notifications_selects_only_sap_dependent_form_notifications() {
+        $form = array(
+            'notifications' => array(
+                'sap-standard' => array(
+                    'id' => 'sap-standard',
+                    'event' => 'form_submission',
+                    'subject' => 'Quote {sap_quotation_number}',
+                    'message' => '{all_fields}',
+                ),
+                'standard' => array(
+                    'id' => 'standard',
+                    'event' => 'form_submission',
+                    'subject' => 'New submission',
+                    'message' => '{all_fields}',
+                ),
+                'sap-custom-event' => array(
+                    'id' => 'sap-custom-event',
+                    'event' => 'sap_b1_processed',
+                    'message' => 'Status {sap_status}',
+                ),
+            ),
+        );
+
+        $notifications = $this->plugin->get_deferred_sap_notifications($form);
+
+        $this->assertSame(array('sap-standard'), array_keys($notifications));
+    }
+
+    /**
+     * Test quotation failure does not prevent the SAP-dependent email
+     */
+    public function test_notification_can_send_after_processing_without_quotation_number() {
+        $meta = array(
+            'sap_b1_processing_complete' => '1',
+            'sap_b1_status' => 'success',
+            'sap_b1_quotation_docnum' => '',
+        );
+        Functions\when('gform_get_meta')->alias(function($entry_id, $key) use ($meta) {
+            return isset($meta[$key]) ? $meta[$key] : '';
+        });
+
+        $form = array(
+            'id' => 8,
+            'sap_integration_settings' => array(
+                'enabled' => '1',
+                'create_quotation' => '1',
+            ),
+        );
+        $notification = array(
+            'event' => 'form_submission',
+            'message' => 'Quotation {sap_quotation_number}',
+        );
+
+        $this->assertFalse(
+            $this->plugin->defer_sap_merge_tag_notifications(false, $notification, $form, array('id' => 93)),
+            'A missing quotation number must result in a blank merge tag, not a suppressed email'
+        );
+    }
+
+    /**
+     * Test only duplicate-delivery state skips post-SAP dispatch
+     */
+    public function test_post_sap_notification_skip_reason_does_not_require_a_quote() {
+        Functions\when('gform_get_meta')->justReturn('');
+
+        $reflection = new \ReflectionClass($this->plugin);
+        $method = $reflection->getMethod('get_sap_processed_notification_skip_reason');
+        $method->setAccessible(true);
+
+        $this->assertSame('', $method->invoke($this->plugin, 93));
+
+        Functions\when('gform_get_meta')->justReturn('1');
+        $this->assertSame('already sent', $method->invoke($this->plugin, 93));
+    }
+
+    /**
      * Test gravity forms active check with simple approach
      */
     public function test_gravity_forms_active_check() {

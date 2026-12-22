@@ -3,7 +3,7 @@
  * Plugin Name: Shift8 Integration for Gravity Forms and SAP Business One
  * Plugin URI: https://github.com/stardothosting/shift8-gravitysap
  * Description: Integrates Gravity Forms with SAP Business One, automatically creating Business Partners from form submissions.
- * Version: 1.6.2
+ * Version: 1.6.3
  * Author: Shift8 Web
  * Author URI: https://shift8web.ca
  * Text Domain: shift8-gravity-forms-sap-b1-integration
@@ -22,7 +22,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Plugin constants
-define('SHIFT8_GRAVITYSAP_VERSION', '1.6.2');
+define('SHIFT8_GRAVITYSAP_VERSION', '1.6.3');
 define('SHIFT8_GRAVITYSAP_PLUGIN_FILE', __FILE__);
 define('SHIFT8_GRAVITYSAP_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('SHIFT8_GRAVITYSAP_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -235,6 +235,7 @@ class Shift8_GravitySAP {
         // Form processing hooks
         add_action('gform_after_submission', array($this, 'process_form_submission'), 10, 2);
         add_filter('gform_notification_events', array($this, 'add_sap_notification_event'), 10, 2);
+        add_filter('gform_disable_notification', array($this, 'defer_sap_merge_tag_notifications'), 10, 5);
         add_filter('gform_custom_merge_tags', array($this, 'add_sap_merge_tags'), 10, 4);
         add_filter('gform_replace_merge_tags', array($this, 'replace_sap_merge_tags'), 10, 7);
         
@@ -1698,6 +1699,7 @@ class Shift8_GravitySAP {
         if (empty($plugin_settings['sap_endpoint']) || empty($plugin_settings['sap_username']) || empty($plugin_settings['sap_password'])) {
             $this->update_entry_sap_status($entry['id'], 'failed', '', 'SAP connection settings incomplete');
             shift8_gravitysap_debug_log('❌ SAP connection settings INCOMPLETE - cannot proceed');
+            $this->send_sap_processed_notifications($entry, $form);
             return;
         }
         
@@ -2106,6 +2108,89 @@ class Shift8_GravitySAP {
     }
 
     /**
+     * Defer standard notifications that need SAP merge tags until SAP processing completes.
+     *
+     * @since 1.6.3
+     * @param bool  $is_disabled Whether Gravity Forms will skip the notification.
+     * @param array $notification Notification configuration.
+     * @param array $form Gravity Forms form.
+     * @param array $entry Gravity Forms entry.
+     * @param array $data Event data.
+     * @return bool
+     */
+    public function defer_sap_merge_tag_notifications($is_disabled, $notification, $form, $entry, $data = array()) {
+        if ($is_disabled) {
+            return true;
+        }
+
+        $settings = rgar($form, 'sap_integration_settings', array());
+        if (empty($settings['enabled']) || $settings['enabled'] !== '1') {
+            return false;
+        }
+
+        if (rgar($notification, 'event', 'form_submission') !== 'form_submission') {
+            return false;
+        }
+
+        if (!$this->notification_uses_sap_merge_tag($notification) || empty($entry['id'])) {
+            return false;
+        }
+
+        if (gform_get_meta($entry['id'], 'sap_b1_processing_complete') === '1') {
+            return false;
+        }
+
+        $sap_status = gform_get_meta($entry['id'], 'sap_b1_status');
+        return !in_array($sap_status, array('success', 'failed', 'skipped'), true);
+    }
+
+    /**
+     * Return standard form-submission notifications that require SAP metadata.
+     *
+     * @since 1.6.3
+     * @param array $form Gravity Forms form.
+     * @return array
+     */
+    public function get_deferred_sap_notifications($form) {
+        $deferred = array();
+
+        foreach (rgar($form, 'notifications', array()) as $notification_id => $notification) {
+            if (rgar($notification, 'event', 'form_submission') !== 'form_submission') {
+                continue;
+            }
+
+            if ($this->notification_uses_sap_merge_tag($notification)) {
+                $deferred[$notification_id] = $notification;
+            }
+        }
+
+        return $deferred;
+    }
+
+    /**
+     * Check notification configuration recursively for SAP merge tags.
+     *
+     * @since 1.6.3
+     * @param mixed $value Notification value.
+     * @return bool
+     */
+    private function notification_uses_sap_merge_tag($value) {
+        if (is_string($value)) {
+            return strpos($value, '{sap_') !== false;
+        }
+
+        if (is_array($value)) {
+            foreach ($value as $child_value) {
+                if ($this->notification_uses_sap_merge_tag($child_value)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Add SAP B1 merge tags to the Gravity Forms notification UI.
      *
      * @since 1.6.0
@@ -2177,9 +2262,8 @@ class Shift8_GravitySAP {
             return;
         }
 
-        $settings = rgar($form, 'sap_integration_settings', array());
         $entry_id = absint($entry['id']);
-        $skip_reason = $this->get_sap_processed_notification_skip_reason($entry_id, $settings);
+        $skip_reason = $this->get_sap_processed_notification_skip_reason($entry_id);
 
         if (!empty($skip_reason)) {
             shift8_gravitysap_debug_log('SAP processed notification skipped: ' . $skip_reason, array(
@@ -2188,38 +2272,51 @@ class Shift8_GravitySAP {
             return;
         }
 
+        gform_update_meta($entry_id, 'sap_b1_processing_complete', '1');
+
         $updated_entry = GFAPI::get_entry($entry_id);
         if (is_wp_error($updated_entry)) {
             $updated_entry = $entry;
         }
 
-        GFAPI::send_notifications($form, $updated_entry, 'sap_b1_processed');
-        gform_update_meta($entry_id, 'sap_b1_processed_notification_sent', '1');
+        $notification_ids = array();
+        $deferred_notifications = $this->get_deferred_sap_notifications($form);
+        if (!empty($deferred_notifications)) {
+            $deferred_form = $form;
+            $deferred_form['notifications'] = $deferred_notifications;
+            $notification_ids = array_merge(
+                $notification_ids,
+                GFAPI::send_notifications($deferred_form, $updated_entry, 'form_submission')
+            );
+        }
 
-        shift8_gravitysap_debug_log('SAP processed notification event sent', array(
+        $notification_ids = array_merge(
+            $notification_ids,
+            GFAPI::send_notifications($form, $updated_entry, 'sap_b1_processed')
+        );
+        $notification_ids = array_values(array_unique($notification_ids));
+
+        if (!empty($notification_ids)) {
+            gform_update_meta($entry_id, 'sap_b1_processed_notification_sent', '1');
+            gform_update_meta($entry_id, 'sap_b1_processed_notification_ids', implode(',', $notification_ids));
+        }
+
+        shift8_gravitysap_debug_log('SAP processed notification dispatch complete', array(
             'entry_id' => $entry_id,
             'event' => 'sap_b1_processed',
+            'notification_ids' => $notification_ids,
             'quotation_docnum' => gform_get_meta($entry_id, 'sap_b1_quotation_docnum')
         ));
     }
 
     /**
-     * Get the reason SAP processed notifications should be skipped.
+     * Get the reason deferred SAP notifications should be skipped.
      *
-     * @since 1.6.0
-     * @param int   $entry_id Entry ID.
-     * @param array $settings Form SAP settings.
+     * @since 1.6.3
+     * @param int $entry_id Entry ID.
      * @return string Empty string if notifications can be sent.
      */
-    private function get_sap_processed_notification_skip_reason($entry_id, $settings) {
-        if (gform_get_meta($entry_id, 'sap_b1_status') !== 'success') {
-            return 'SAP status is not success';
-        }
-
-        if (!empty($settings['create_quotation']) && $settings['create_quotation'] === '1' && empty(gform_get_meta($entry_id, 'sap_b1_quotation_docnum'))) {
-            return 'quotation number missing';
-        }
-
+    private function get_sap_processed_notification_skip_reason($entry_id) {
         if (gform_get_meta($entry_id, 'sap_b1_processed_notification_sent') === '1') {
             return 'already sent';
         }

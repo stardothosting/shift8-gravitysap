@@ -4,7 +4,7 @@
 * Tags: gravity forms, sap, business one, integration, crm
 * Requires at least: 5.0
 * Tested up to: 7.2
-* Stable tag: 1.6.2
+* Stable tag: 1.6.3
 * Requires PHP: 7.4
 * License: GPLv3
 * License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -135,6 +135,12 @@ When a Business Partner match is found (or a new one is created), the plugin aut
 4. Debug logging interface
 
 == Changelog ==
+
+= 1.6.3 =
+* **FIXED**: Gravity Forms notifications containing SAP merge tags are deferred until SAP processing completes
+* **FIXED**: Post-SAP notifications still send after non-fatal Sales Quotation failures, leaving the quotation merge tag blank
+* **FIXED**: Delivery metadata is recorded only when Gravity Forms accepts notification IDs for dispatch
+* **TESTS**: Added notification timing, custom-event isolation, quotation-failure, and duplicate-dispatch coverage
 
 = 1.6.2 =
 * **UPDATED**: Tested up to WordPress 7.2
